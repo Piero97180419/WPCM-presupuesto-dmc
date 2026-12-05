@@ -1,0 +1,7 @@
+# Hooks que corren antes de cada commit. Instalar con: poetry run pre-commit install
+# Mantener "rev" igual a la versión de ruff en poetry.lock.
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.6
+    hooks:
+      - id: ruff-check
