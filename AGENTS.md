@@ -1,8 +1,12 @@
 # AGENTS.md — Presupuesto-DMC
 
 ## 1. Qué es el sistema
-Sistema de presupuesto personal: registra ingresos, gastos por categoría y calcula el saldo del mes.
-API en FastAPI, pantalla en Streamlit y base SQLite; dependencias gestionadas con Poetry (package-mode = false).
+Sistema de presupuesto personal que usan varios usuarios: cada uno inicia sesión con usuario y contraseña
+y solo ve y modifica su propia información (categorías, presupuestos, movimientos y saldo).
+Registra ingresos, gastos por categoría y calcula el saldo del mes.
+API en FastAPI, pantalla en Streamlit y base SQLite (`data/presupuesto.db`, modo WAL); dependencias gestionadas
+con Poetry (package-mode = false). Diseño completo: `docs/arquitectura.md`; esquema: `db/schema.sql`
+(foto de referencia; la base se construye con `db/migraciones/`, ADR-0003).
 
 ## 2. Comandos (siempre vía Poetry)
 - Instalar dependencias: `poetry install`
@@ -10,30 +14,76 @@ API en FastAPI, pantalla en Streamlit y base SQLite; dependencias gestionadas co
 - Revisar estilo: `poetry run ruff check .`
 - Activar los hooks de git (una vez por clon): `poetry run pre-commit install`
 - Ejecutar los hooks sobre todo el repo: `poetry run pre-commit run --all-files`
+- Crear o actualizar la base (`data/presupuesto.db`, o `$PRESUPUESTO_DB`): `poetry run python scripts/crear_db.py`
+  (otra ruta: `--ruta <archivo.db>`). Aplica solo las migraciones pendientes; es seguro repetirlo: no borra datos.
+- Levantar la API en desarrollo: `poetry run uvicorn app.main:app --reload`
+  (http://127.0.0.1:8000, documentación en `/docs`). Al arrancar aplica las migraciones pendientes a la base
+  de `$PRESUPUESTO_DB` (por defecto `data/presupuesto.db`). Para probar sin tocar datos reales, apunta
+  `PRESUPUESTO_DB` a un archivo temporal.
+- Levantar la pantalla (con la API ya levantada, en otra terminal): `poetry run streamlit run ui/streamlit_app.py`
+  (http://localhost:8501). Usa la API de `$PRESUPUESTO_API_URL` (por defecto http://127.0.0.1:8000).
 
 ## 3. Arquitectura
-- `app/`      — código de la aplicación (API FastAPI, lógica de dominio, pantalla Streamlit).
+- `app/`      — código de la API FastAPI y la lógica de dominio.
+- `ui/`       — pantalla Streamlit (`streamlit_app.py`) y su cliente HTTP (`cliente_api.py`). Solo habla con la
+  API: nunca importa `sqlite3` ni `app/` (lo verifica `tests/test_ui.py`).
+- `.streamlit/config.toml` — tema de la pantalla (colores claro/oscuro, tipografía IBM Plex Sans). Cada par
+  texto/fondo cumple contraste WCAG ≥ 4.5:1; si cambias un color, vuelve a verificarlo.
+  Íconos solo Material (`:material/...:`), sin emojis.
+- `.claude/skills/ui-ux-pro-max/` — skill de diseño de terceros (UI UX Pro Max, MIT), instalada en local;
+  está en `.gitignore`, no se versiona ni la revisa ruff.
 - `tests/`    — pruebas con pytest; una o más por cada endpoint.
-- `scripts/`  — scripts de utilidad (inicialización, migraciones, carga de datos).
-- `db/`       — esquema y migraciones SQL de SQLite.
+- `scripts/`  — scripts de utilidad (inicialización, carga de datos). `crear_db.py` aplica las migraciones.
+- `db/`       — `migraciones/NNNN_descripcion.sql` (la fuente del esquema) y `schema.sql` (foto de referencia).
+  Ejecutor: `app/migraciones.py`. Reglas en ADR-0003: una migración aplicada no se edita, no lleva
+  `BEGIN`/`COMMIT`/`PRAGMA user_version`, y `schema.sql` se actualiza en el mismo cambio.
 - `docs/adr/` — registros de decisiones de arquitectura (ADR), uno por decisión.
 
 ## 4. Reglas
 - Agrega dependencias solo con `poetry add <paquete>` (o `poetry add --group dev <paquete>`).
   Nunca edites a mano `pyproject.toml` ni `poetry.lock` para añadirlas, y no uses `pip install`.
+- Todo se ejecuta dentro del entorno de Poetry (`.venv` del proyecto): pruebas, ruff y scripts. Un script de
+  `scripts/` se ejecuta solo con `poetry run python scripts/<nombre>.py`, nunca con el `python` del sistema.
+  Cada script verifica al iniciar que corre en ese entorno y, si no, termina con error indicando el comando
+  correcto. Su comando se documenta en la sección 2 antes de usarlo.
 - Todo SQL va parametrizado (`?` o parámetros con nombre). Nunca armes consultas con f-strings,
   `%` ni concatenación de strings.
+  **Única excepción:** `PRAGMA user_version = N` en `app/migraciones.py` (ADR-0003). PRAGMA no acepta `?`;
+  `N` sale del nombre del archivo de migración y se valida como entero, nunca viene de un usuario.
+  No extiendas esta excepción a otras sentencias.
 - Cada endpoint nuevo o modificado debe tener su prueba en `tests/`, y debe pasar
   `poetry run pytest -q` antes de dar el cambio por terminado.
 - Antes de cada commit, pre-commit ejecuta ruff (`.pre-commit-config.yaml`). Si falla, corrige el código
   y vuelve a intentar; nunca uses `git commit --no-verify` ni desactives el hook. Ejecuta
   `poetry run ruff check .` antes de dar un cambio por terminado.
+- Toda consulta sobre datos de usuario filtra por `usuario_id` del usuario autenticado. Cada endpoint protegido
+  necesita una prueba que demuestre que un usuario no ve ni modifica datos de otro.
+  **Única excepción:** al arrancar, `main.py` borra las sesiones vencidas de todos los usuarios
+  (`usuarios.purgar_sesiones_vencidas`); es mantenimiento y no devuelve datos.
+- Nunca guardes ni registres en logs contraseñas ni tokens en texto plano: solo su hash. Tampoco los devuelvas en
+  respuestas de error: el manejador de 422 de `main.py` omite el campo `input` (lo recibido).
+- Las rutas que reciben credenciales (`POST /sesiones`, `POST /usuarios`) aceptan como máximo 30 peticiones por
+  minuto por IP y por nombre de usuario; si se supera, responden 409 con `Retry-After` (ADR-0004).
+  Una ruta nueva que reciba contraseñas debe usar el mismo límite.
 - No leas, no abras ni muestres `.env` ni el contenido de `data/`. Contienen secretos y datos personales.
+  Ningún agente accede directo a SQLite: los datos de un usuario solo se consultan vía la API, con su token.
 - No inventes comandos: usa solo los de la sección 2 hasta que se documenten otros aquí.
 
 ## 5. Glosario
-- **Movimiento:** ingreso o gasto con fecha, monto y categoría. Tipo: `ingreso` | `gasto`. Estados: `registrado` → `anulado`.
-- **Categoría:** grupo que clasifica los movimientos. Estados: `activa` | `inactiva` (una inactiva no acepta movimientos nuevos).
-- **Presupuesto mensual:** límite de gasto por categoría y mes. Estados: `abierto` → `cerrado` (cerrado no se edita).
-- **Consumo del presupuesto:** gasto acumulado frente al límite. Estados: `dentro_del_limite` | `excedido`.
-- **Saldo del mes:** ingresos − gastos registrados del mes. Sin estados; se calcula, no se guarda.
+- **Usuario:** persona que usa el sistema con su nombre de usuario (único, sin distinguir mayúsculas) y contraseña
+  (guardada como hash Argon2id). Es dueño de todos sus datos; nadie más los ve. Sin estados.
+- **Sesión:** acceso de un usuario tras iniciar sesión, identificado por un token que se envía en
+  `Authorization: Bearer`; se guarda solo su hash. Estados: `vigente` → `vencida` o `cerrada`.
+  Dura 24 h. Una sesión cerrada o vencida se borra: al cerrar sesión, al intentar usarla vencida, cuando su dueño
+  inicia sesión de nuevo y al arrancar la API.
+- **Movimiento:** ingreso o gasto de un usuario, con fecha, monto (> 0, guardado en céntimos), categoría y descripción
+  opcional. Tipo: `ingreso` | `gasto`, igual al de su categoría. Estados: `registrado` → `anulado`
+  (un anulado no cuenta para el saldo ni el consumo).
+- **Categoría:** grupo de un usuario que clasifica sus movimientos; es de un solo tipo (`ingreso` | `gasto`).
+  Estados: `activa` | `inactiva` (una inactiva no acepta movimientos nuevos).
+- **Presupuesto mensual:** límite de gasto de un usuario para una categoría de gasto en un mes (`YYYY-MM`); hay uno
+  como máximo por usuario, categoría y mes. Estados: `abierto` → `cerrado` (cerrado no se edita).
+- **Consumo del presupuesto:** gasto registrado del mes en la categoría frente a su límite. Se calcula, no se guarda.
+  Estados: `dentro_del_limite` | `excedido`. Un gasto nuevo que superaría el límite se rechaza (409), así que
+  `excedido` solo ocurre si se reduce el límite de un presupuesto abierto por debajo de lo ya gastado.
+- **Saldo del mes:** ingresos − gastos registrados de un usuario en el mes. Sin estados; se calcula, no se guarda.

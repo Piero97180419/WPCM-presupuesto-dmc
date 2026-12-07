@@ -7,6 +7,10 @@ authors = [
 ]
 requires-python = ">=3.11,<4"
 dependencies = [
+    "fastapi[standard] (>=0.165.2,<0.166.0)",
+    "streamlit (>=1.68.0,<2.0.0)",
+    "httpx (>=0.29.0,<0.30.0)",
+    "argon2-cffi (>=25.1.0,<26.0.0)"
 ]
 
 

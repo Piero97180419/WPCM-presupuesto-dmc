@@ -1,0 +1,57 @@
+# Tema de la pantalla Presupuesto DMC (ui/streamlit_app.py).
+#
+# Sistema de diseño tomado de UI UX Pro Max (perfil "Personal Finance Tracker"):
+# - Estilo: Minimalism & Swiss + Accessible & Ethical (banca / finanzas personales).
+# - Paleta: azul de confianza + verde para lo positivo + rojo para alertas, en claro y oscuro.
+# - Tipografía: IBM Plex Sans ("Financial Trust"), cifras tabulares en los montos.
+# Todos los pares de texto/fondo se verificaron con la fórmula de contraste WCAG (>= 4.5:1;
+# elementos que no son texto >= 3:1). Si cambias un color, vuelve a verificarlo.
+# Sin conexión a internet la fuente cae a la sans-serif del sistema.
+
+[client]
+toolbarMode = "minimal"   # oculta las opciones de desarrollador a quien usa la app
+
+[theme]
+font = "IBM Plex Sans:https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&display=swap, sans-serif"
+codeFont = "IBM Plex Mono:https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&display=swap, monospace"
+baseFontSize = 15
+baseRadius = "0.6rem"
+buttonRadius = "0.6rem"
+showWidgetBorder = true
+headingFontWeights = [700, 600, 600, 600, 600, 600]
+metricValueFontWeight = 600
+chartCategoricalColors = ["#2563EB", "#059669", "#D97706", "#7C3AED", "#DB2777", "#0891B2", "#64748B"]
+
+[theme.light]
+primaryColor = "#1E40AF"              # 8.7:1 con texto blanco; 8.3:1 sobre el fondo
+backgroundColor = "#F8FAFC"
+secondaryBackgroundColor = "#F1F5F9"
+textColor = "#0F172A"                 # 17:1 sobre el fondo
+linkColor = "#1E40AF"
+borderColor = "#E2E8F0"
+dataframeHeaderBackgroundColor = "#F1F5F9"
+greenColor = "#047857"                # 5.5:1 sobre blanco
+redColor = "#B91C1C"                  # 6.5:1 sobre blanco
+orangeColor = "#B45309"               # 5.0:1 sobre blanco
+
+[theme.light.sidebar]
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F1F5F9"
+borderColor = "#E2E8F0"
+
+[theme.dark]
+primaryColor = "#2563EB"              # 5.2:1 con texto blanco; 3.4:1 contra el fondo (no texto)
+backgroundColor = "#0F172A"
+secondaryBackgroundColor = "#192134"
+textColor = "#F1F5F9"                 # 16:1 sobre el fondo
+linkColor = "#60A5FA"                 # 7:1 sobre el fondo
+borderColor = "#26314A"
+dataframeHeaderBackgroundColor = "#192134"
+greenColor = "#34D399"                # 8.4:1 sobre las tarjetas
+redColor = "#F87171"                  # 5.8:1 sobre las tarjetas
+orangeColor = "#FBBF24"               # 9.6:1 sobre las tarjetas
+
+[theme.dark.sidebar]
+backgroundColor = "#0B1222"
+secondaryBackgroundColor = "#192134"
+borderColor = "#26314A"

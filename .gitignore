@@ -3,6 +3,8 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 data/*.db
+data/*.db-wal
+data/*.db-shm
 .chroma/
 logs/
 .env
@@ -10,3 +12,5 @@ logs/
 .gemini/
 .codex/
 .agents/mcp_config.json
+# Skill de terceros instalado en local (UI UX Pro Max, MIT): no se versiona ni lo revisa ruff
+.claude/skills/ui-ux-pro-max/
