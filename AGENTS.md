@@ -22,6 +22,13 @@ con Poetry (package-mode = false). Diseño completo: `docs/arquitectura.md`; esq
   `PRESUPUESTO_DB` a un archivo temporal.
 - Levantar la pantalla (con la API ya levantada, en otra terminal): `poetry run streamlit run ui/streamlit_app.py`
   (http://localhost:8501). Usa la API de `$PRESUPUESTO_API_URL` (por defecto http://127.0.0.1:8000).
+- Servidor MCP de archivos (solo lectura): `poetry run python mcp_servers/fs_server.py` (stdio, lo lanza el cliente
+  MCP) o `poetry run python mcp_servers/fs_server.py --http` (http://127.0.0.1:8765/mcp). Raíz: el repo, o `$FS_RAIZ`.
+- Probar un servidor MCP sin agente: `poetry run python scripts/probar_mcp.py <servidor> [herramienta] [clave=valor ...]`
+  (`<servidor>`: un `.py`, que se lanza por stdio, o una URL `http://...`). Ej.: `... mcp_servers/fs_server.py leer_archivo ruta=AGENTS.md`.
+- Generar la configuración MCP de los agentes: `poetry run python scripts/configurar_mcp.py`. Escribe `.mcp.json`
+  (Claude Code), `.agents/mcp_config.json` (Antigravity), `.gemini/settings.json` (Gemini CLI) y `.codex/config.toml`
+  (Codex) con los servidores de `mcp_servers/` que existan. Llevan rutas absolutas de tu máquina: están en `.gitignore`.
 
 ## 3. Arquitectura
 - `app/`      — código de la API FastAPI y la lógica de dominio.
@@ -32,6 +39,10 @@ con Poetry (package-mode = false). Diseño completo: `docs/arquitectura.md`; esq
   Íconos solo Material (`:material/...:`), sin emojis.
 - `.claude/skills/ui-ux-pro-max/` — skill de diseño de terceros (UI UX Pro Max, MIT), instalada en local;
   está en `.gitignore`, no se versiona ni la revisa ruff.
+- `mcp_servers/` — servidores MCP (SDK 2.x). `fs_server.py` ("presupuesto-archivos"): `listar_archivos` y
+  `leer_archivo`, solo dentro del repo y nunca en `.env`, `.git`, `.venv`, `data`, `.chroma`, `logs` ni `__pycache__`
+  (texto UTF-8, máx. 100 000 bytes). En un servidor MCP stdout es el canal del protocolo: nunca `print()`,
+  el registro va a stderr. Pruebas en `tests/test_fs_server.py`.
 - `tests/`    — pruebas con pytest; una o más por cada endpoint.
 - `scripts/`  — scripts de utilidad (inicialización, carga de datos). `crear_db.py` aplica las migraciones.
 - `db/`       — `migraciones/NNNN_descripcion.sql` (la fuente del esquema) y `schema.sql` (foto de referencia).
@@ -42,6 +53,9 @@ con Poetry (package-mode = false). Diseño completo: `docs/arquitectura.md`; esq
 ## 4. Reglas
 - Agrega dependencias solo con `poetry add <paquete>` (o `poetry add --group dev <paquete>`).
   Nunca edites a mano `pyproject.toml` ni `poetry.lock` para añadirlas, y no uses `pip install`.
+- **MCP: el SDK es la serie 2.x** (`"mcp[cli]>=2.3,<3"`). El servidor se crea con `from mcp.server import MCPServer`.
+  No uses `mcp.server.fastmcp` ni `FastMCP`: son de la 1.x y en la 2.x no existen (el import falla). Los ejemplos
+  y tutoriales con `FastMCP` son de la 1.x: no los copies, y no bajes la versión a `mcp<2` para que funcionen.
 - Todo se ejecuta dentro del entorno de Poetry (`.venv` del proyecto): pruebas, ruff y scripts. Un script de
   `scripts/` se ejecuta solo con `poetry run python scripts/<nombre>.py`, nunca con el `python` del sistema.
   Cada script verifica al iniciar que corre en ese entorno y, si no, termina con error indicando el comando
@@ -87,3 +101,11 @@ con Poetry (package-mode = false). Diseño completo: `docs/arquitectura.md`; esq
   Estados: `dentro_del_limite` | `excedido`. Un gasto nuevo que superaría el límite se rechaza (409), así que
   `excedido` solo ocurre si se reduce el límite de un presupuesto abierto por debajo de lo ya gastado.
 - **Saldo del mes:** ingresos − gastos registrados de un usuario en el mes. Sin estados; se calcula, no se guarda.
+
+## 6. Herramientas MCP
+- **presupuesto-archivos** (`mcp_servers/fs_server.py`): servidor de solo lectura con `listar_archivos` y `leer_archivo`,
+  limitado al repo; nunca accede a `.env`, `.git`, `.venv`, `data`, `.chroma`, `logs` ni `__pycache__`.
+- Probarlo sin agente: `poetry run python scripts/probar_mcp.py mcp_servers/fs_server.py leer_archivo ruta=AGENTS.md`
+  (por stdio) o, con el servidor levantado con `--http`, `poetry run python scripts/probar_mcp.py http://127.0.0.1:8765/mcp leer_archivo ruta=AGENTS.md`.
+- Regenerar la configuración MCP de los agentes (`.mcp.json`, `.agents/mcp_config.json`, `.gemini/settings.json`,
+  `.codex/config.toml`; no se versionan): `poetry run python scripts/configurar_mcp.py`.
