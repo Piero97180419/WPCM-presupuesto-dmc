@@ -20,9 +20,17 @@ requires = ["poetry-core>=2.0.0,<3.0.0"]
 build-backend = "poetry.core.masonry.api"
 [tool.poetry]
 package-mode = false
+
+# Grupo opcional: poetry install no lo instala; se instala con poetry install --with rag.
+[tool.poetry.group.rag]
+optional = true
 [dependency-groups]
 dev = [
     "pytest (>=9.2.0,<10.0.0)",
     "ruff (>=0.17.6,<0.18.0)",
     "pre-commit (>=4.7.0,<5.0.0)"
+]
+rag = [
+    "chromadb (>=1.5.9,<2.0.0)",
+    "fastembed (>=0.9.1,<0.10.0)"
 ]

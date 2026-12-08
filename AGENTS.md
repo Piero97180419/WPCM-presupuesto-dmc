@@ -10,6 +10,14 @@ con Poetry (package-mode = false). Diseño completo: `docs/arquitectura.md`; esq
 
 ## 2. Comandos (siempre vía Poetry)
 - Instalar dependencias: `poetry install`
+- Instalar también el RAG (grupo opcional `rag`, con `chromadb` y `fastembed`; `poetry install` solo no lo instala):
+  `poetry install --with rag`. Para agregarle paquetes: `poetry add --group rag <paquete>`.
+- Indexar el código y la documentación en Chroma (`.chroma/`, colección "codigo"; requiere `--with rag`):
+  `poetry run python rag/indexar.py`. Reindexa todo desde cero cada vez. La primera vez descarga el modelo de
+  embeddings multilingüe (`paraphrase-multilingual-MiniLM-L12-v2`, ~240 MB) a `~/.cache/fastembed`.
+  Si cambias el modelo (`rag/embeddings.py`), vuelve a indexar: un índice solo se consulta con su mismo modelo.
+- Buscar por significado en ese índice: `poetry run python rag/buscar.py <pregunta>` (3 resultados: distancia,
+  ruta:inicio-fin y nombre; menor distancia = más parecido). Desde código: `rag.buscar.buscar(consulta, n)`.
 - Ejecutar pruebas: `poetry run pytest -q`
 - Revisar estilo: `poetry run ruff check .`
 - Activar los hooks de git (una vez por clon): `poetry run pre-commit install`
@@ -27,6 +35,8 @@ con Poetry (package-mode = false). Diseño completo: `docs/arquitectura.md`; esq
 - Servidor MCP de consultas (solo stdio): `poetry run python mcp_servers/db_server.py`. Lee `$PRESUPUESTO_DB`
   (por defecto `data/presupuesto.db`); `validar` usa la API de `$PRESUPUESTO_API` (por defecto http://127.0.0.1:8000);
   audita en `$PRESUPUESTO_AUDITORIA` (por defecto `logs/auditoria.jsonl`).
+- Servidor MCP de búsqueda en el código (solo stdio; requiere `--with rag` y el índice de `rag/indexar.py`):
+  `poetry run python mcp_servers/rag_server.py`.
 - Probar un servidor MCP sin agente: `poetry run python scripts/probar_mcp.py <servidor> [herramienta] [clave=valor ...]`
   (`<servidor>`: un `.py`, que se lanza por stdio, o una URL `http://...`). Ej.: `... mcp_servers/fs_server.py leer_archivo ruta=AGENTS.md`.
 - Generar la configuración MCP de los agentes: `poetry run python scripts/configurar_mcp.py`. Escribe `.mcp.json`
@@ -48,6 +58,14 @@ con Poetry (package-mode = false). Diseño completo: `docs/arquitectura.md`; esq
   el registro va a stderr. Pruebas en `tests/test_fs_server.py`.
   `db_server.py` ("presupuesto-db", ADR-0005): `consulta_sql` (solo lectura, 5 capas de seguridad) y `validar`
   (POST a la API, nunca escribe en SQLite). Pruebas en `tests/test_db_server.py`.
+  `rag_server.py` ("presupuesto-contexto"): `buscar_codigo`, que reutiliza `rag/buscar.py`.
+  Pruebas en `tests/test_rag_server.py`.
+- `rag/`      — RAG sobre el repo (grupo opcional `rag`). `indexar.py` fragmenta los `.py` (una función o clase de
+  primer nivel por fragmento, con ast) y los `.md` (una sección #, ## o ### por fragmento) y los guarda en Chroma
+  (`.chroma/`, colección "codigo", coseno, sin telemetría), con el modelo multilingüe de `embeddings.py`
+  (fastembed/ONNX, sin PyTorch: preguntas en inglés encuentran código en español). No indexa `.venv`, `.git`, `data`, `.chroma`, `logs`,
+  `__pycache__`, `.pytest_cache`, `.ruff_cache` ni `.claude`. `buscar.py` consulta ese índice.
+  Pruebas en `tests/test_rag_indexar.py`.
 - `tests/`    — pruebas con pytest; una o más por cada endpoint.
 - `scripts/`  — scripts de utilidad (inicialización, carga de datos). `crear_db.py` aplica las migraciones.
 - `db/`       — `migraciones/NNNN_descripcion.sql` (la fuente del esquema) y `schema.sql` (foto de referencia).
@@ -122,6 +140,12 @@ con Poetry (package-mode = false). Diseño completo: `docs/arquitectura.md`; esq
     Rutas: `categorias`, `movimientos`, `presupuestos`, `usuarios`, `sesiones`.
   - Prompt `analizar_presupuestos(enfoque)`.
   - Todo queda en `logs/auditoria.jsonl`, incluidas las llamadas bloqueadas, sin contraseñas ni tokens.
+- **presupuesto-contexto** (`mcp_servers/rag_server.py`): `buscar_codigo(consulta, cantidad=4)` busca por significado
+  (español o inglés) en el código y la documentación indexados; `cantidad` entre 1 y 8. Devuelve ruta, líneas,
+  nombre, distancia (menor = más parecido) y fragmento.
+  **Úsalo ANTES de modificar algo que no sabes dónde está**, y luego lee el archivo para confirmar.
+- Reindexar tras cambios en el código o la documentación (el índice no se actualiza solo; también si
+  `buscar_codigo` dice que no hay índice): `poetry run python rag/indexar.py`.
 - Probar presupuesto-archivos sin agente: `poetry run python scripts/probar_mcp.py mcp_servers/fs_server.py leer_archivo ruta=AGENTS.md`
   (por stdio) o, con el servidor levantado con `--http`, `poetry run python scripts/probar_mcp.py http://127.0.0.1:8765/mcp leer_archivo ruta=AGENTS.md`.
 - Regenerar la configuración MCP de los agentes (`.mcp.json`, `.agents/mcp_config.json`, `.gemini/settings.json`,
