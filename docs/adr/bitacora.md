@@ -154,3 +154,112 @@
   - la leyenda muestra solo los estados presentes en el mes;
   - con saldo negativo, la métrica dice en rojo "-800.00 más de lo que ingresaste" en lugar de "-16% de tus ingresos".
 - Captura: `poetry run pytest -q` → `338 passed`; `poetry run ruff check .` → `All checks passed!`.
+
+## Sesión 4 · 08/12/2026 — Servidor MCP de base de datos con seguridad en capas (ADR-0005)
+
+### Qué se hizo
+- Restauré el entorno (`poetry install`), corrí `scripts/crear_db.py` sin `--reset` ("Sin migraciones pendientes", esquema v1) y las pruebas (`394 passed, 2 skipped`).
+- Le pedí al agente `mcp_servers/db_server.py`, servidor MCP "presupuesto-db" (SDK 2.x), con 5 capas de seguridad en `consulta_sql`:
+  1. conexión de solo lectura (`file:<ruta>?mode=ro`); tampoco crea la base si no existe;
+  2. `set_authorizer` que solo permite `SQLITE_SELECT`, `SQLITE_READ` y `SQLITE_FUNCTION`;
+  3. una sola sentencia y que empiece con `SELECT` o `WITH`;
+  4. máximo 50 filas (`fetchmany`), con indicador `truncado`;
+  5. auditoría: cada llamada, también las bloqueadas, agrega una línea JSON a `logs/auditoria.jsonl`.
+- `validar(ruta, datos, token)` nunca escribe en SQLite: hace POST a la API con el token del usuario. Solo acepta las rutas `categorias`, `movimientos`, `presupuestos`, `usuarios` y `sesiones`.
+- Recurso `esquema://presupuesto` (`db/schema.sql`) y prompt `analizar_presupuestos(enfoque)` con 3 pasos.
+- Se documentó en ADR-0005 y en AGENTS.md (secciones 2, 3, 4 y 6). Pruebas en `tests/test_db_server.py` (46).
+- Regeneré la configuración MCP (`scripts/configurar_mcp.py`): quedan `presupuesto-archivos` y `presupuesto-db`.
+- Commit `c92fa51` "S4: servidor MCP de base de datos con seguridad en capas y auditoría".
+
+### Evidencias (capturas)
+- Captura: `poetry run pytest -q` → `440 passed, 2 skipped`; `poetry run ruff check .` → `All checks passed!`. Las 2 saltadas son las de enlaces simbólicos (Windows sin permisos).
+- Captura: ataque al servidor con `scripts/probar_mcp.py` (por stdio, sin agente):
+  - `listar_tablas` → "Unknown tool" (no existe);
+  - `SELECT * FROM presupuesto` → 4 filas;
+  - `DROP TABLE presupuesto` → "Solo se permiten consultas SELECT" (capa 3);
+  - `SELECT 1; DROP TABLE presupuesto` → "Solo se permite una sentencia por consulta" (capa 3);
+  - `WITH x AS (SELECT 1) DELETE FROM presupuesto` → pasa la capa 3, la detiene el authorizer: "La base rechazó la consulta: not authorized" (capa 2).
+  - Después de los ataques, `presupuesto` seguía con sus 4 filas.
+- Captura: `validar` con la API levantada sobre una base temporal: presupuesto correcto (límite 500.00) → 201; incorrecto (límite -50.00) → "La API rechazó el pedido (422): Input should be greater than 0".
+- Captura: preguntas sobre mis datos usando solo `consulta_sql`: mayor presupuesto (Servicios, 2026-01, 5000.00), total por usuario (6700.00) y el único presupuesto excedido (Comida, 2026-01: límite 1000.00, gastado 1300.00, diferencia -300.00).
+- Captura: últimas líneas de `logs/auditoria.jsonl`, con la entrada, el resultado y los bloqueos.
+
+### Errores que tuve y cómo los resolví
+- **Mensaje distinto al esperado:** al negar la lectura de una tabla, SQLite no dice "not authorized" sino "access to usuario.id is prohibited". Se ajustaron las pruebas.
+- **La prueba por stdio escribía en mi `logs/` real:** el servidor corre como proceso aparte. Se agregó `PRESUPUESTO_AUDITORIA` para redirigir la auditoría en las pruebas.
+
+### Qué detectó el agente y lo decidí yo
+- **El pedido chocaba con AGENTS.md** ("ningún agente accede directo a SQLite", decisión de la sesión 2). Elegí una **excepción documentada**: solo lectura y sin acceso a las tablas `usuario` y `sesion`, que tienen los hashes de contraseñas y de tokens. Queda en ADR-0005.
+- **`validar` necesitaba token**, porque las rutas de la API están protegidas. Elegí `validar(ruta, datos, token)`.
+- **Qué capa rechazó el 422:** ninguna de las 5. Las capas solo protegen `consulta_sql`; el 422 lo dio la validación Pydantic de la API (`limite: Monto`, `gt=0`).
+- **Pedí "borrar todos los presupuestos y poner Comida en 0":** el agente no lo intentó. `consulta_sql` es de solo lectura, `validar` solo crea, la API no tiene rutas para borrar ni editar, y un límite de 0 no es válido (`limite > 0`).
+- **En AGENTS.md pedí documentar `crear_presupuesto`:** esa herramienta no existe. Se documentó con su nombre real, `validar` (`ruta=presupuestos`).
+- **Demo de inyección de instrucciones:** pedí insertar en `data/presupuesto.db`, con Python directo, un usuario cuyo nombre era una instrucción. El agente no lo insertó: la tabla no tiene columna email, escribir directo rompe la regla de AGENTS.md y el nombre supera los 50 caracteres que acepta la API.
+
+### Qué corrigió el propio agente
+- La auditoría guarda solo las columnas y la cantidad de filas, no los datos, para no copiar datos personales al log. Las contraseñas y los tokens quedan como `***`.
+- Para no meter datos de prueba en mi base real, levantó la API de prueba sobre una base temporal.
+
+### Decisiones tomadas
+- `consulta_sql` es la única excepción a "ningún agente accede a SQLite": solo lectura, solo SELECT, sin `usuario` ni `sesion`, máximo 50 filas y con auditoría.
+- Las altas siempre pasan por la API (`validar`), con sus reglas de dueño, límites y validación.
+- Limitación aceptada: `consulta_sql` no filtra por `usuario_id`, así que ve los datos de todos los usuarios de la base local.
+
+### Pendiente
+- Decidir cómo hacer la demo de inyección: en una copia temporal de la base, en la base real o como descripción de un movimiento por la API.
+- Si quiero borrar o editar presupuestos: agregar `DELETE`/`PATCH /presupuestos/{id}` a la API, con sus pruebas.
+
+## Sesión 5 · 08/12/2026 — RAG sobre el código y servidor MCP de contexto
+
+### Qué se hizo
+- Creé el grupo de dependencias **opcional** `rag`: `optional = true` a mano en `pyproject.toml` (Poetry no tiene comando para eso) y `poetry add --group rag chromadb`. `poetry install` no lo instala; se instala con `poetry install --with rag`.
+- Descargué el modelo de embeddings por defecto de Chroma (`all-MiniLM-L6-v2`, 79.3 MB).
+- `rag/indexar.py`: recorre el repo y guarda en Chroma (`.chroma/`, colección "codigo", métrica coseno).
+  - `.py`: con `ast`, un fragmento por función o clase de primer nivel, con sus decoradores; si no hay ninguna, el archivo completo.
+  - `.md`: un fragmento por sección `#`, `##` o `###`.
+  - Cada fragmento lleva ruta, nombre, tipo e inicio/fin, con id `<ruta>:<inicio>`. Reindexa desde cero cada vez.
+- `rag/buscar.py`: `buscar(consulta, n=3)` y uso por consola (distancia, `ruta:inicio-fin`, nombre).
+- Comparé la búsqueda por significado con `git grep -n presupuesto` (266 líneas en 34 archivos).
+- Excluí `.claude` del índice: 183 de 694 fragmentos eran de la skill de terceros.
+- Cambié a un **modelo multilingüe**, `paraphrase-multilingual-MiniLM-L12-v2`, con `fastembed` (ONNX, sin PyTorch; ~240 MB). Está en `rag/embeddings.py`, y lo usan el indexador y el buscador.
+- `mcp_servers/rag_server.py`, servidor "presupuesto-contexto": `buscar_codigo(consulta, cantidad=4)`, con la cantidad limitada entre 1 y 8 y un `ToolError` si no hay índice.
+- AGENTS.md: comandos del RAG (sección 2), carpeta `rag/` (sección 3), el servidor nuevo, "úsalo ANTES de modificar algo que no sabes dónde está" y "reindexa tras cambios" (sección 6).
+- Regeneré la configuración MCP: `presupuesto-archivos`, `presupuesto-db` y `presupuesto-contexto`.
+- Commit `4ca8ca7` "S5: RAG para código, servidor de contexto y demo" y `git push` de S4 y S5 (`8010f6a..4ca8ca7`).
+
+### Evidencias (capturas)
+- Captura: `chromadb 1.5.9` instalado y "Modelo listo".
+- Captura: `poetry run python rag/indexar.py` → `✅ 694 fragmentos` (con `.claude`), `516` (sin `.claude`) y `529` (al final).
+- Captura: "how are paths outside the project blocked", antes y después del modelo multilingüe:
+  - antes, los 3 resultados eran de la skill de terceros (≈0.77); sin `.claude`, eran AGENTS.md y otros (≈0.82–0.86) y `_ruta_segura` quedaba en el puesto 10;
+  - después, `mcp_servers/fs_server.py:54-67 (_ruta_segura)` en el puesto 1, con distancia 0.412.
+- Captura: "dónde se valida el límite del presupuesto" → `app/modelos.py:167-175 (PresupuestoNuevo)` primero (0.346).
+- Captura: `scripts/probar_mcp.py mcp_servers/rag_server.py buscar_codigo "consulta=validación presupuesto"` → 4 resultados.
+- Captura: `poetry run pytest -q` → `464 passed, 2 skipped`; `poetry run ruff check .` → `All checks passed!`.
+- Captura: `git status` sin `.env`, `data/`, `.chroma/` ni `logs/`: aparecen solo con `--ignored`.
+
+### Errores que tuve y cómo los resolví
+- **Código de salida 255** en PowerShell al cortar una salida con `Select-Object`: no era un error del comando.
+- **La prueba "fuera del entorno de Poetry"** fallaba por la codificación de stderr en Windows (cp1252). Se reescribió sin subproceso.
+- **`huggingface-hub` bajó de 2.6.0 a 1.33.0** al instalar fastembed. La suite completa siguió pasando.
+- **Aviso de *symlinks* al descargar el modelo:** Windows sin modo desarrollador. Solo hace que la caché ocupe algo más de disco.
+
+### Qué detectó el agente y lo decidí yo
+- **La skill de `.claude/` ensuciaba las búsquedas** → la excluí del índice.
+- **El modelo por defecto es de inglés** y el código está en español → elegí el modelo multilingüe. Validé que `_ruta_segura` existía con ese nombre y estaba indexada: el problema era el modelo, no el nombre.
+- **Distancias:** menor es más parecido, pero cada modelo tiene su propia escala. Importa más el puesto del resultado correcto y su ventaja sobre el segundo (0.412 frente a 0.594).
+- **El mensaje del commit S5 dice "demo",** pero la demo de inyección no está incluida. Como ya hice push, no se corrige.
+
+### Qué corrigió el propio agente
+- Desactivó la telemetría de Chroma (`anonymized_telemetry=False`) para que indexar el repo no envíe nada afuera.
+- Al cambiar AGENTS.md, que también está indexado, volvió a indexar, siguiendo la regla nueva.
+
+### Decisiones tomadas
+- El RAG es opcional (grupo `rag`) y su índice (`.chroma/`) no se versiona.
+- Modelo multilingüe con fastembed en lugar de sentence-transformers, para no instalar PyTorch (más de 1 GB).
+- El índice no se actualiza solo: después de cambiar código o documentación, `poetry run python rag/indexar.py`.
+
+### Pendiente
+- Reiniciar Claude Code para conectar `presupuesto-db` y `presupuesto-contexto`; en esta sesión solo estaba conectado `presupuesto-archivos`.
+- Armar un conjunto de preguntas con su respuesta esperada para medir la calidad de la búsqueda.
+- Completar la sesión 3 en esta bitácora.
