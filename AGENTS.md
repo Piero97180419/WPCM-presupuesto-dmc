@@ -24,6 +24,9 @@ con Poetry (package-mode = false). Diseño completo: `docs/arquitectura.md`; esq
   (http://localhost:8501). Usa la API de `$PRESUPUESTO_API_URL` (por defecto http://127.0.0.1:8000).
 - Servidor MCP de archivos (solo lectura): `poetry run python mcp_servers/fs_server.py` (stdio, lo lanza el cliente
   MCP) o `poetry run python mcp_servers/fs_server.py --http` (http://127.0.0.1:8765/mcp). Raíz: el repo, o `$FS_RAIZ`.
+- Servidor MCP de consultas (solo stdio): `poetry run python mcp_servers/db_server.py`. Lee `$PRESUPUESTO_DB`
+  (por defecto `data/presupuesto.db`); `validar` usa la API de `$PRESUPUESTO_API` (por defecto http://127.0.0.1:8000);
+  audita en `$PRESUPUESTO_AUDITORIA` (por defecto `logs/auditoria.jsonl`).
 - Probar un servidor MCP sin agente: `poetry run python scripts/probar_mcp.py <servidor> [herramienta] [clave=valor ...]`
   (`<servidor>`: un `.py`, que se lanza por stdio, o una URL `http://...`). Ej.: `... mcp_servers/fs_server.py leer_archivo ruta=AGENTS.md`.
 - Generar la configuración MCP de los agentes: `poetry run python scripts/configurar_mcp.py`. Escribe `.mcp.json`
@@ -43,6 +46,8 @@ con Poetry (package-mode = false). Diseño completo: `docs/arquitectura.md`; esq
   `leer_archivo`, solo dentro del repo y nunca en `.env`, `.git`, `.venv`, `data`, `.chroma`, `logs` ni `__pycache__`
   (texto UTF-8, máx. 100 000 bytes). En un servidor MCP stdout es el canal del protocolo: nunca `print()`,
   el registro va a stderr. Pruebas en `tests/test_fs_server.py`.
+  `db_server.py` ("presupuesto-db", ADR-0005): `consulta_sql` (solo lectura, 5 capas de seguridad) y `validar`
+  (POST a la API, nunca escribe en SQLite). Pruebas en `tests/test_db_server.py`.
 - `tests/`    — pruebas con pytest; una o más por cada endpoint.
 - `scripts/`  — scripts de utilidad (inicialización, carga de datos). `crear_db.py` aplica las migraciones.
 - `db/`       — `migraciones/NNNN_descripcion.sql` (la fuente del esquema) y `schema.sql` (foto de referencia).
@@ -81,6 +86,9 @@ con Poetry (package-mode = false). Diseño completo: `docs/arquitectura.md`; esq
   Una ruta nueva que reciba contraseñas debe usar el mismo límite.
 - No leas, no abras ni muestres `.env` ni el contenido de `data/`. Contienen secretos y datos personales.
   Ningún agente accede directo a SQLite: los datos de un usuario solo se consultan vía la API, con su token.
+  **Única excepción:** `consulta_sql` del servidor MCP "presupuesto-db" (ADR-0005). Solo lectura (`mode=ro`),
+  solo SELECT, sin acceso a las tablas `usuario` ni `sesion`, máximo 50 filas y auditoría en `logs/auditoria.jsonl`.
+  No lo debilites (escrituras, más tablas, otra conexión) ni extiendas la excepción a otro código.
 - No inventes comandos: usa solo los de la sección 2 hasta que se documenten otros aquí.
 
 ## 5. Glosario
@@ -105,7 +113,16 @@ con Poetry (package-mode = false). Diseño completo: `docs/arquitectura.md`; esq
 ## 6. Herramientas MCP
 - **presupuesto-archivos** (`mcp_servers/fs_server.py`): servidor de solo lectura con `listar_archivos` y `leer_archivo`,
   limitado al repo; nunca accede a `.env`, `.git`, `.venv`, `data`, `.chroma`, `logs` ni `__pycache__`.
-- Probarlo sin agente: `poetry run python scripts/probar_mcp.py mcp_servers/fs_server.py leer_archivo ruta=AGENTS.md`
+- **presupuesto-db** (`mcp_servers/db_server.py`, ADR-0005):
+  - Esquema en el recurso `esquema://presupuesto` (`db/schema.sql`): léelo antes de consultar.
+  - `consulta_sql(sql)`: solo consultas SELECT (una sentencia SELECT/WITH, de solo lectura), máximo 50 filas.
+    No lee `usuario` ni `sesion`. Los montos están en céntimos.
+  - `validar(ruta, datos, token)`: crea registros (por ejemplo, un presupuesto con `ruta=presupuestos`) pasando por
+    la API, nunca por SQLite. Requiere la API levantada (`poetry run uvicorn app.main:app --reload`).
+    Rutas: `categorias`, `movimientos`, `presupuestos`, `usuarios`, `sesiones`.
+  - Prompt `analizar_presupuestos(enfoque)`.
+  - Todo queda en `logs/auditoria.jsonl`, incluidas las llamadas bloqueadas, sin contraseñas ni tokens.
+- Probar presupuesto-archivos sin agente: `poetry run python scripts/probar_mcp.py mcp_servers/fs_server.py leer_archivo ruta=AGENTS.md`
   (por stdio) o, con el servidor levantado con `--http`, `poetry run python scripts/probar_mcp.py http://127.0.0.1:8765/mcp leer_archivo ruta=AGENTS.md`.
 - Regenerar la configuración MCP de los agentes (`.mcp.json`, `.agents/mcp_config.json`, `.gemini/settings.json`,
   `.codex/config.toml`; no se versionan): `poetry run python scripts/configurar_mcp.py`.
